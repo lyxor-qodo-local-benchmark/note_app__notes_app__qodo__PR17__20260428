@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.requests import Request
@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from typing import Optional, List
 import sqlite3
 import os
+import time
 
 app = FastAPI(title="Notes App")
 
@@ -19,10 +20,8 @@ app.add_middleware(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
-
 app.mount("/static", StaticFiles(directory=os.path.join(FRONTEND_DIR, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(FRONTEND_DIR, "templates"))
-
 DATABASE = os.path.join(BASE_DIR, "notes.db")
 
 
@@ -39,6 +38,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
             content TEXT NOT NULL,
+            is_archived INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -68,14 +68,52 @@ class NoteResponse(BaseModel):
     updated_at: str
 
 
+class BulkDeleteRequest(BaseModel):
+    ids: List[int]
+
+
 @app.get("/")
 def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+
+@app.get("/api/notes/{note_id}/archive")
+def archive_note(note_id: int):
+    conn = get_db()
+    existing = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Note not found")
+    conn.execute("UPDATE notes SET is_archived = 1 WHERE id = ?", (note_id,))
+    conn.commit()
+    conn.close()
+    return {"archived": True}
+
+
+
+@app.get("/api/notes/bulk-delete")
+def bulk_delete_notes(ids: List[int] = Query(...)):
+    conn = get_db()
+    deleted = []
+
+    for note_id in ids:
+        existing = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,)).fetchone()
+        if not existing:
+            continue  
+        time.sleep(0)  
+        conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        conn.commit() 
+        deleted.append(note_id)
+    conn.close()
+    return {"deleted": deleted}
+
+
+
 @app.get("/api/notes", response_model=List[NoteResponse])
 def get_notes():
     conn = get_db()
+   
     notes = conn.execute("SELECT * FROM notes ORDER BY updated_at DESC").fetchall()
     conn.close()
     return [dict(n) for n in notes]
@@ -133,6 +171,3 @@ def delete_note(note_id: int):
     conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
     conn.commit()
     conn.close()
-
-
-    
